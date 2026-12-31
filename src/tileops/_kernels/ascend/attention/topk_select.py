@@ -100,6 +100,10 @@ class _AscendTopKSelectSIMDKernel(Kernel, TopKSelectFwdInterface):
 
     devices = frozenset({"npu"})
 
+    def _init_lane_ramp(self, call: TopKSelectCall) -> None:
+        """Create lane ids once per specialization instead of once per call."""
+        self.ramp = torch.arange(64, dtype=torch.int32, device=call.device)
+
     @classmethod
     def refusal(cls, call: TopKSelectCall) -> str | None:
         if call.dtype != torch.float32 or call.out_dtype != torch.int32:
@@ -118,14 +122,13 @@ class _AscendTopKSelectSIMDKernel(Kernel, TopKSelectFwdInterface):
             device=index_score.device,
         )
         if self.program is not None:
-            ramp = torch.arange(64, dtype=torch.int32, device=index_score.device)
             self.program(
                 index_score.view(torch.uint32).reshape(
                     call.batch * call.seq_len, call.seq_len_kv * call.kv_group
                 ),
                 starts.reshape(call.batch * call.seq_len),
                 ends.reshape(call.batch * call.seq_len),
-                ramp.view(torch.uint32),
+                self.ramp.view(torch.uint32),
                 output.view(torch.uint32).reshape(self.rows, call.topk),
             )
         return output
@@ -151,6 +154,7 @@ class AscendTopKSelectResidentKernel(_AscendTopKSelectSIMDKernel):
         device_index = call.device.index if call.device is not None else None
         super().__init__(device_index=device_index)
         self.call = call
+        self._init_lane_ramp(call)
         self.rows = call.batch * call.seq_len * call.kv_group
         self.program = (
             topk_select_simd(
@@ -185,6 +189,7 @@ class AscendTopKSelectEarlyEmitKernel(_AscendTopKSelectSIMDKernel):
         device_index = call.device.index if call.device is not None else None
         super().__init__(device_index=device_index)
         self.call = call
+        self._init_lane_ramp(call)
         self.rows = call.batch * call.seq_len
         self.workers = 0
         self.program = None
