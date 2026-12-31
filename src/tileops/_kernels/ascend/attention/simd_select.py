@@ -47,14 +47,13 @@ def topk_select_simd(R: int, N: int, K: int, G: int, W: int):
                     begin = T.alloc_var("int32", init=starts[row // G])
                     end = T.alloc_var("int32", init=ends[row // G])
                     T.copy(ramp, lanes)
-                    with T.SimdVF():
-                        m = T.simd.pset(32)
-                        for tile in T.serial(KP // 64):
-                            T.simd.vsts(result[tile * 64], T.simd.vdup(T.uint32(N), "uint32", m), m)
                     if end - begin <= K:
                         with T.SimdVF():
                             m = T.simd.pset(32)
                             for tile in T.serial(KP // 64):
+                                T.simd.vsts(
+                                    result[tile * 64], T.simd.vdup(T.uint32(N), "uint32", m), m
+                                )
                                 ids = T.simd.vadd(
                                     T.simd.vld(lanes[0]),
                                     T.simd.vdup(T.cast(begin + tile * 64, "uint32"), "uint32", m),
