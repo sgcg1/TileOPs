@@ -102,27 +102,6 @@ def topk_select_simd(R: int, N: int, K: int, G: int, W: int):
                                         T.access_ptr(packed[0], "r", extent=NP * G), offsets, m
                                     )
                                     T.simd.vsts(keys[tile * 64], values, m)
-                        with T.SimdVF():
-                            m = T.simd.pset(32)
-                            sign = T.simd.vdup(T.uint32(0x80000000), "uint32", m)
-                            magnitude_mask = T.simd.vdup(T.uint32(0x7FFFFFFF), "uint32", m)
-                            ones = T.simd.vdup(T.uint32(0xFFFFFFFF), "uint32", m)
-                            for tile in T.serial(NP // 64):
-                                b = T.simd.vld(keys[tile * 64])
-                                magnitude = T.simd.vand(b, magnitude_mask, m)
-                                neg = T.simd.vcmps(b, T.uint32(0x80000000), m, op="ge")
-                                k = T.simd.vsel(
-                                    T.simd.vxor(b, ones, m), T.simd.vxor(b, sign, m), neg
-                                )
-                                k = T.simd.vsel(
-                                    sign, k, T.simd.vcmps(magnitude, T.uint32(0), m, op="eq")
-                                )
-                                k = T.simd.vsel(
-                                    ones,
-                                    k,
-                                    T.simd.vcmps(magnitude, T.uint32(0x7F800000), m, op="gt"),
-                                )
-                                T.simd.vsts(keys[tile * 64], k, m)
                         for round in T.serial(4):
                             with T.SimdVF():
                                 m32 = T.simd.pset(32)
@@ -137,8 +116,30 @@ def topk_select_simd(R: int, N: int, K: int, G: int, W: int):
                                 zero8 = T.simd.vdup(T.uint8(0), "uint8", m8)
                                 byte_mask = T.simd.vdup(T.uint32(255), "uint32", m32)
                                 high_mask = T.simd.vdup(prefix_mask, "uint32", m32)
+                                sign = T.simd.vdup(T.uint32(0x80000000), "uint32", m32)
+                                magnitude_mask = T.simd.vdup(T.uint32(0x7FFFFFFF), "uint32", m32)
+                                ones = T.simd.vdup(T.uint32(0xFFFFFFFF), "uint32", m32)
                                 for tile in T.serial(NP // 64):
                                     k = T.simd.vld(keys[tile * 64])
+                                    if round == 0:
+                                        magnitude = T.simd.vand(k, magnitude_mask, m32)
+                                        neg = T.simd.vcmps(k, T.uint32(0x80000000), m32, op="ge")
+                                        k = T.simd.vsel(
+                                            T.simd.vxor(k, ones, m32), T.simd.vxor(k, sign, m32), neg
+                                        )
+                                        k = T.simd.vsel(
+                                            sign,
+                                            k,
+                                            T.simd.vcmps(magnitude, T.uint32(0), m32, op="eq"),
+                                        )
+                                        k = T.simd.vsel(
+                                            ones,
+                                            k,
+                                            T.simd.vcmps(
+                                                magnitude, T.uint32(0x7F800000), m32, op="gt"
+                                            ),
+                                        )
+                                        T.simd.vsts(keys[tile * 64], k, m32)
                                     ids = T.simd.vadd(
                                         T.simd.vld(lanes[0]),
                                         T.simd.vdup(T.cast(tile * 64, "uint32"), "uint32", m32),
