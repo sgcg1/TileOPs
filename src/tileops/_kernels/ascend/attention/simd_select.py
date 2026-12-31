@@ -68,12 +68,15 @@ def topk_select_simd(R: int, N: int, K: int, G: int, W: int):
                                     m,
                                 )
                     else:
-                        with T.SimdVF():
-                            m = T.simd.pset(32)
-                            for tile in T.serial(NP // 64):
-                                T.simd.vsts(
-                                    keys[tile * 64], T.simd.vdup(T.uint32(0), "uint32", m), m
-                                )
+                        if G != 1 or N % 64:
+                            with T.SimdVF():
+                                m = T.simd.pset(32)
+                                for tile in T.serial(NP // 64):
+                                    T.simd.vsts(
+                                        keys[tile * 64],
+                                        T.simd.vdup(T.uint32(0), "uint32", m),
+                                        m,
+                                    )
                         if G == 1:
                             T.copy(bits[row, :N], keys[:N])
                         else:
