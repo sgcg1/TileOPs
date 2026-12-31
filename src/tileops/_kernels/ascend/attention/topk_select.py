@@ -1,4 +1,13 @@
-"""Windowed exact radix selector through the public Ascend interface."""
+"""Windowed exact radix selector through the public Ascend interface.
+
+This is a Vector-bound TopK selection operator on Ascend 950. The resident SIMD path
+targets decode-like rows such as ``(B, S, S_kv, G) = (1, 1, 16384, 1)`` with
+``K = 2048``. The streaming SIMD path targets long single-group prefill rows such as
+``(1, 32768, 65536, 1)`` with ``K = 1024`` or ``2048``. The radix path is the general
+fallback for supported FP32 score shapes. All paths size their worker grid from the
+runtime Vector-core count, so the same code can serve the 950DT validation device and
+other compatible Ascend SKUs without a hard-coded core count.
+"""
 
 import torch
 
@@ -18,6 +27,23 @@ from tileops._kernels.kernel_base import Entry, Kernel
 from tileops.backend._registry import register_kernel_type
 
 
+def _vector_core_count(device_index: int | None) -> int:
+    """Return the live Vector-core count for the device serving this specialization."""
+    from tilelang.carver.arch.driver import get_num_vector_cores
+
+    if device_index is None:
+        device_index = torch.npu.current_device()
+    count = get_num_vector_cores(device_id=device_index)
+    if not count:
+        raise RuntimeError("cannot determine Ascend Vector-core count")
+    return int(count)
+
+
+def _vector_workers(rows: int, device_index: int | None) -> int:
+    """Use at most one worker per available Vector core, with no empty workers."""
+    return min(rows, _vector_core_count(device_index))
+
+
 class AscendTopKSelectKernel(Kernel, TopKSelectFwdInterface):
     """Exact FP32 selection for the public batch/query/group input contract."""
 
@@ -35,13 +61,18 @@ class AscendTopKSelectKernel(Kernel, TopKSelectFwdInterface):
         return call, lambda: cls(call)
 
     def __init__(self, call: TopKSelectCall):
-        super().__init__()
+        device_index = call.device.index if call.device is not None else None
+        super().__init__(device_index=device_index)
         self.call = call
         self.rows = call.batch * call.seq_len * call.kv_group
-        # Current development uses the 28-core PR card; workers stride over all rows.
+        # Workers stride over all rows after matching the device's Vector-core capacity.
         self.program = (
             topk_select_ascend(
-                self.rows, call.seq_len_kv, call.topk, min(self.rows, 28), call.kv_group
+                self.rows,
+                call.seq_len_kv,
+                call.topk,
+                _vector_workers(self.rows, self.device_index),
+                call.kv_group,
             )
             if self.rows
             else None
@@ -117,7 +148,8 @@ class AscendTopKSelectResidentKernel(_AscendTopKSelectSIMDKernel):
         reason = self.refusal(call)
         if reason is not None:
             raise ValueError(reason)
-        super().__init__()
+        device_index = call.device.index if call.device is not None else None
+        super().__init__(device_index=device_index)
         self.call = call
         self.rows = call.batch * call.seq_len * call.kv_group
         self.program = (
@@ -126,7 +158,7 @@ class AscendTopKSelectResidentKernel(_AscendTopKSelectSIMDKernel):
                 call.seq_len_kv,
                 call.topk,
                 call.kv_group,
-                min(self.rows, 28),
+                _vector_workers(self.rows, self.device_index),
             )
             if self.rows
             else None
@@ -147,12 +179,11 @@ class AscendTopKSelectEarlyEmitKernel(_AscendTopKSelectSIMDKernel):
         return super().refusal(call)
 
     def __init__(self, call: TopKSelectCall):
-        from tilelang.carver.arch.driver import get_num_cube_cores
-
         reason = self.refusal(call)
         if reason is not None:
             raise ValueError(reason)
-        super().__init__(device_index=call.device.index)
+        device_index = call.device.index if call.device is not None else None
+        super().__init__(device_index=device_index)
         self.call = call
         self.rows = call.batch * call.seq_len
         self.workers = 0
@@ -161,7 +192,7 @@ class AscendTopKSelectEarlyEmitKernel(_AscendTopKSelectSIMDKernel):
             device_id = self.device_index
             if device_id is None:
                 device_id = torch.npu.current_device()
-            self.workers = min(self.rows, 32, int(get_num_cube_cores(device_id) or 28))
+            self.workers = _vector_workers(self.rows, device_id)
             self.program = topk_select_streaming(
                 self.rows,
                 call.seq_len_kv,
