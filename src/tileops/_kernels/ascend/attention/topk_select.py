@@ -155,6 +155,7 @@ class AscendTopKSelectResidentKernel(_AscendTopKSelectSIMDKernel):
             and call.batch * call.seq_len == 1
             and call.seq_len_kv >= 8192
             and call.topk >= 1024
+            and streaming_workspace_bytes(call.topk) <= STREAMING_WORKSPACE_LIMIT
         ):
             return "long single-row decode uses early-emission SIMD"
         return None
