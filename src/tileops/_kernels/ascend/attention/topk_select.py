@@ -207,6 +207,7 @@ class AscendTopKSelectEarlyEmitKernel(_AscendTopKSelectSIMDKernel):
         self.rows = call.batch * call.seq_len
         self.workers = 0
         self.program = None
+        self.full_window_program = None
         if self.rows:
             device_id = self.device_index
             if device_id is None:
@@ -218,6 +219,45 @@ class AscendTopKSelectEarlyEmitKernel(_AscendTopKSelectSIMDKernel):
                 call.topk,
                 self.workers,
             )
+            # Full-window decode avoids three bounds predicates. The generic
+            # program remains available for dynamic or partial windows.
+            if call.seq_len_kv % 64 == 0:
+                self.full_window_program = topk_select_streaming(
+                    self.rows,
+                    call.seq_len_kv,
+                    call.topk,
+                    self.workers,
+                    True,
+                )
+
+    def forward(self, index_score, starts, ends):
+        call = self.call
+        output = torch.empty(
+            (call.batch, call.seq_len, call.kv_group, call.topk),
+            dtype=torch.int32,
+            device=index_score.device,
+        )
+        if self.program is not None:
+            program = self.program
+            if self.full_window_program is not None:
+                start_values = starts.detach().cpu()
+                end_values = ends.detach().cpu()
+                full_window = bool(
+                    torch.all(start_values == 0)
+                    and torch.all(end_values == call.seq_len_kv)
+                )
+                if full_window:
+                    program = self.full_window_program
+            program(
+                index_score.view(torch.uint32).reshape(
+                    call.batch * call.seq_len, call.seq_len_kv * call.kv_group
+                ),
+                starts.reshape(call.batch * call.seq_len),
+                ends.reshape(call.batch * call.seq_len),
+                self.ramp.view(torch.uint32),
+                output.view(torch.uint32).reshape(self.rows, call.topk),
+            )
+        return output
 
 
 register_kernel_type("TopKSelectFwdOp", "ascend", AscendTopKSelectKernel)

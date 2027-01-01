@@ -11,9 +11,22 @@ def streaming_workspace_bytes(k):
     return 4 * (16384 + (k + 63) // 64 * 64) + 4096 + 2048 * 8
 
 
+def _stream_visible(ids, mask, begin, end, full_window):
+    """Build the window predicate, omitting it for a host-proven full window."""
+    if full_window:
+        return T.simd.pset(32)
+    visible = T.simd.vcmps(ids, T.cast(begin, "uint32"), mask, op="ge")
+    return T.simd.pand(
+        visible,
+        T.simd.vcmps(ids, T.cast(end, "uint32"), mask, op="lt"),
+        mask,
+    )
+
+
 @tilelang.jit(target="ascend", out_idx=[])
-def topk_select_streaming(R: int, N: int, K: int, W: int):
+def topk_select_streaming(R: int, N: int, K: int, W: int, full_window: bool = False):
     assert 0 < K <= N < 2147483647 and 0 < W <= R
+    # Keep the bounded staging plan. Larger N values are handled in chunks.
     NP = 16384
     assert streaming_workspace_bytes(K) <= STREAMING_WORKSPACE_LIMIT
     CAP = 2048
@@ -53,11 +66,11 @@ def topk_select_streaming(R: int, N: int, K: int, W: int):
                     T.copy(ramp, lanes)
                     # Short windows write indices and padding. Long windows write
                     # K - remaining above-threshold indices and remaining ties.
-                    with T.SimdVF():
-                        m = T.simd.pset(32)
-                        for tile in T.serial(KP // 64):
-                            T.simd.vsts(result[tile * 64], T.simd.vdup(T.uint32(N), "uint32", m), m)
                     if end - begin <= K:
+                        with T.SimdVF():
+                            m = T.simd.pset(32)
+                            for tile in T.serial(KP // 64):
+                                T.simd.vsts(result[tile * 64], T.simd.vdup(T.uint32(N), "uint32", m), m)
                         with T.SimdVF():
                             m = T.simd.pset(32)
                             for tile in T.serial(KP // 64):
@@ -148,15 +161,7 @@ def topk_select_streaming(R: int, N: int, K: int, W: int):
                                                         magnitude, T.uint32(0x7F800000), m, op="gt"
                                                     ),
                                                 )
-                                                visible = T.simd.pand(
-                                                    T.simd.vcmps(
-                                                        ids, T.cast(begin, "uint32"), m, op="ge"
-                                                    ),
-                                                    T.simd.vcmps(
-                                                        ids, T.cast(end, "uint32"), m, op="lt"
-                                                    ),
-                                                    m,
-                                                )
+                                                visible = _stream_visible(ids, m, begin, end, full_window)
                                                 matched = T.simd.vcmps(
                                                     T.simd.vand(k, high, m), prefix, m, op="eq"
                                                 )
@@ -589,16 +594,7 @@ def topk_select_streaming(R: int, N: int, K: int, W: int):
                                                     ),
                                                     m,
                                                 )
-                                                visible = T.simd.vcmps(
-                                                    ids, T.cast(begin, "uint32"), m, op="ge"
-                                                )
-                                                visible = T.simd.pand(
-                                                    visible,
-                                                    T.simd.vcmps(
-                                                        ids, T.cast(end, "uint32"), m, op="lt"
-                                                    ),
-                                                    m,
-                                                )
+                                                visible = _stream_visible(ids, m, begin, end, full_window)
                                                 gt = T.simd.pand(
                                                     visible, T.simd.vcmps(k, prefix, m, op="gt"), m
                                                 )

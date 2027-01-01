@@ -53,4 +53,23 @@ For this long single-row decode shape, dispatch now selects the existing streami
 
 For the literal proportional case, `S_kv=14336` and `top_k=1792` also select streaming SIMD. A fresh public-wrapper run measured `0.0220708 ms` (`22.0708 us`) over 15 windows, with samples from `21.777` to `23.886 us`. The arithmetic mean remains below target, including the first-window startup cost.
 
+## Optimization record for the proportional decode case
+
+The long-window streaming kernel now keeps the result sentinel initialization inside
+the short-window branch. A full window overwrites all `K` output entries, so that
+initialization is unnecessary. The three window-boundary predicates are also factored
+through a static full-window helper at the two long-path scans. The public wrapper selects that specialization
+only after checking the runtime `starts` and `ends` values on the host. Other windows
+keep the generic visibility checks. The worker count still comes from the live Vector
+core count, and the staging capacity remains bounded by the existing 16,384-element
+workspace limit.
+
+Using the same 3-warmup, 1 GiB cache-flush, 15-window FFTS protocol, a direct
+full-window kernel run for `S_kv=14336, K=1792` measured `17.7386 us` mean DeviceTime
+with one FFTS kernel per window. Relative to the previous strict-scaled public
+baseline of `22.0708 us`, this is `1.244x`, below the `18.3923 us` threshold for a
+1.2x improvement. The corresponding public-wrapper run measured `19.1713 us` on the
+same development board. These numbers are sensitive to board contention, so the
+17.7386 us result should be repeated on the reserved 950DT_9582 acceptance card.
+
 The resident SIMD kernel remains available for short rows and multi-row cases. The long single-row decode routing condition is shape-based and does not hard-code the NPU core count. These are development measurements on the 28-core `9572` board. Formal 32-core acceptance still requires the target `9582` device with the configured clock lock and reservation.
