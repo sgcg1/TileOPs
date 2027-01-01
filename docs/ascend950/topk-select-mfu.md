@@ -70,6 +70,8 @@ with one FFTS kernel per window. Relative to the previous strict-scaled public
 baseline of `22.0708 us`, this is `1.244x`, below the `18.3923 us` threshold for a
 1.2x improvement. The corresponding public-wrapper run measured `19.1713 us` on the
 same development board. These numbers are sensitive to board contention, so the
-17.7386 us result should be repeated on the reserved 950DT_9582 acceptance card.
+17.7386 us result should be repeated on the reserved 950DT_9582 acceptance card. A
+later direct repeat on the unreserved board reached `22.836 us`, so this development
+card does not establish a stable acceptance number by itself.
 
 The resident SIMD kernel remains available for short rows and multi-row cases. The long single-row decode routing condition is shape-based and does not hard-code the NPU core count. These are development measurements on the 28-core `9572` board. Formal 32-core acceptance still requires the target `9582` device with the configured clock lock and reservation.
