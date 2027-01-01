@@ -1,12 +1,14 @@
 """Windowed exact radix selector through the public Ascend interface.
 
 This is a Vector-bound TopK selection operator on Ascend 950. The resident SIMD path
-targets decode-like rows such as ``(B, S, S_kv, G) = (1, 1, 16384, 1)`` with
-``K = 2048``. The streaming SIMD path targets long single-group prefill rows such as
-``(1, 32768, 65536, 1)`` with ``K = 1024`` or ``2048``. The radix path is the general
-fallback for supported FP32 score shapes. All paths size their worker grid from the
-runtime Vector-core count, so the same code can serve the 950DT validation device and
-other compatible Ascend SKUs without a hard-coded core count.
+serves short rows that fit its histogram plan. Long single-row decode cases such as
+``(B, S, S_kv, G) = (1, 1, 16384, 1)`` with ``K = 2048`` use the streaming SIMD
+path, which emits candidates while scanning. The same streaming path serves long
+single-group prefill rows such as ``(1, 32768, 65536, 1)`` with ``K = 1024`` or
+``2048``. The radix path is the general fallback for supported FP32 score shapes.
+All paths size their worker grid from the runtime Vector-core count, so the same code
+can serve the 950DT validation device and other compatible Ascend SKUs without a
+hard-coded core count.
 """
 
 import torch
@@ -145,7 +147,17 @@ class AscendTopKSelectResidentKernel(_AscendTopKSelectSIMDKernel):
             return "resident uint16 histogram requires 0 < K <= N < 65536"
         if simd_workspace_bytes(call.seq_len_kv, call.topk, call.kv_group) > SIMD_WORKSPACE_LIMIT:
             return "resident SIMD plan exceeds its 96 KiB workspace budget"
-        return super().refusal(call)
+        reason = super().refusal(call)
+        if reason is not None:
+            return reason
+        if (
+            call.kv_group == 1
+            and call.batch * call.seq_len == 1
+            and call.seq_len_kv >= 8192
+            and call.topk >= 1024
+        ):
+            return "long single-row decode uses early-emission SIMD"
+        return None
 
     def __init__(self, call: TopKSelectCall):
         reason = self.refusal(call)
