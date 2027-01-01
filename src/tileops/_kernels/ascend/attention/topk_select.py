@@ -150,6 +150,7 @@ class AscendTopKSelectResidentKernel(_AscendTopKSelectSIMDKernel):
         reason = super().refusal(call)
         if reason is not None:
             return reason
+        # A single long decode row benefits from streaming's early candidate emission.
         if (
             call.kv_group == 1
             and call.batch * call.seq_len == 1
