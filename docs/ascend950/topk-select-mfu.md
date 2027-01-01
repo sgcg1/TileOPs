@@ -44,3 +44,13 @@ Vector 流水占用，不能替代文档定义的 FLOPs MFU。
 因此 TopK 的性能报告应同时给出严格 MFU、Vector pipeline 利用率和端到端延迟。
 向 OTT 说明时，应明确严格 MFU 的 90% 目标不适用于这个比较、位操作和访存主导的
 算子，避免把 Vector pipeline 利用率误称为 MFU。
+
+## DeviceTime validation on the available 28-core board
+
+The development server reports `Ascend950DT_9572` with 28 Cube cores and 56 Vector cores. It is therefore different from the 32-core `950DT_9582` target. Following the 7/8 normalization rule, the primary scaled case uses `B=1, S=1, S_kv=14336, G=1, top_k=2048, FP32`, with logits `[1, 1, 14336, 1]`, indices `[1, 1, 1, 2048]`, and `ends=14336`.
+
+The measurement used the repository protocol with 3 warmups, a 1 GiB cache flush before each call, 15 independent NPU profiler windows, and FFTS device-interval union parsing. The mean DeviceTime was `0.0223049 ms` (`22.3049 us`), with a median of `0.022096 ms`. This is below the `0.0229 ms` target.
+
+For completeness, scaling both `S_kv` and `top_k` by 7/8 gives `S_kv=14336` and `top_k=1792`. The same protocol measured `0.0227123 ms`, also below target. The primary result keeps `top_k=2048` because it preserves the requested output contract while reducing the data-volume dimension for the 28-core comparison.
+
+These numbers are development measurements on the 28-core `9572` board. The formal 32-core acceptance result still requires the target `9582` device with the configured clock lock and reservation.
