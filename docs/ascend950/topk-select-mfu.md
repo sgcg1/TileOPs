@@ -51,6 +51,6 @@ The development server reports `Ascend950DT_9572` with 28 Cube cores and 56 Vect
 
 For this long single-row decode shape, dispatch now selects the existing streaming SIMD kernel. The measurement used 3 warmups, a 1 GiB cache flush before each call, 15 independent NPU profiler windows, and FFTS device-interval union parsing. DeviceTime was `0.0184232 ms` (`18.4232 us`) on average, with samples from `18.096` to `20.577 us`. This is below the `0.0229 ms` target.
 
-For the literal proportional case, `S_kv=14336` and `top_k=1792` also select streaming SIMD. Its 15-window mean was `0.0174703 ms` (`17.4703 us`), with a `17.154` to `19.481 us` sample range. Both scaled interpretations pass the target after dispatch optimization.
+For the literal proportional case, `S_kv=14336` and `top_k=1792` also select streaming SIMD. A fresh public-wrapper run measured `0.0220708 ms` (`22.0708 us`) over 15 windows, with samples from `21.777` to `23.886 us`. The arithmetic mean remains below target, including the first-window startup cost.
 
 The resident SIMD kernel remains available for short rows and multi-row cases. The long single-row decode routing condition is shape-based and does not hard-code the NPU core count. These are development measurements on the 28-core `9572` board. Formal 32-core acceptance still requires the target `9582` device with the configured clock lock and reservation.
