@@ -49,7 +49,7 @@ Vector 流水占用，不能替代文档定义的 FLOPs MFU。
 
 The development server reports `Ascend950DT_9572` with 28 Cube cores and 56 Vector cores. It is different from the 32-core `950DT_9582` target. Following the 7/8 normalization rule, the primary scaled case uses `B=1, S=1, S_kv=14336, G=1, top_k=2048, FP32`, with logits `[1, 1, 14336, 1]`, indices `[1, 1, 1, 2048]`, and `ends=14336`.
 
-For this long single-row decode shape, dispatch now selects the existing streaming SIMD kernel. The measurement used 3 warmups, a 1 GiB cache flush before each call, 15 independent NPU profiler windows, and FFTS device-interval union parsing. DeviceTime was `0.0184232 ms` (`18.4232 us`) on average, with samples from `18.096` to `20.577 us`. This is below the `0.0229 ms` target.
+For this long single-row decode shape, dispatch now selects the existing streaming SIMD kernel. The measurement used 3 warmups, a 1 GiB cache flush before each call, 15 independent NPU profiler windows, and FFTS device-interval union parsing. DeviceTime was `0.0209296 ms` (`20.9296 us`) on average, with samples from `20.624` to `23.058 us`. This is below the `0.0229 ms` target.
 
 For the literal proportional case, `S_kv=14336` and `top_k=1792` also select streaming SIMD. A fresh public-wrapper run measured `0.0220708 ms` (`22.0708 us`) over 15 windows, with samples from `21.777` to `23.886 us`. The arithmetic mean remains below target, including the first-window startup cost.
 
